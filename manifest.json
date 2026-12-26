@@ -1,8 +1,8 @@
 {
-  "captured_at": "2026-12-25",
-  "rows": 27772,
-  "sha256": "372acde7bdbd852c3cdd9b0041f9502aff88a8540cf514fe70d53eda4244a89a",
-  "bytes": 9870678,
+  "captured_at": "2026-12-26",
+  "rows": 27757,
+  "sha256": "5cc174490600efc9a06763f42e95e797d49c87ba4b1669f2ac51c8d88cc47397",
+  "bytes": 9865296,
   "source_url": "https://github.com/ruvelro/opencesta/releases",
   "license": "ODbL 1.0",
   "zones": [

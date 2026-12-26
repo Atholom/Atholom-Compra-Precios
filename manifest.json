@@ -1,0 +1,16 @@
+{
+  "captured_at": "2026-12-25",
+  "rows": 27772,
+  "sha256": "372acde7bdbd852c3cdd9b0041f9502aff88a8540cf514fe70d53eda4244a89a",
+  "bytes": 9870678,
+  "source_url": "https://github.com/ruvelro/opencesta/releases",
+  "license": "ODbL 1.0",
+  "zones": [
+    "ahorramas/madrid",
+    "dia/es-default",
+    "mercadona/alc1",
+    "mercadona/bcn1",
+    "mercadona/mad1",
+    "mercadona/vlc1"
+  ]
+}

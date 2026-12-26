@@ -1,0 +1,74 @@
+name: Actualizar precios abiertos
+on:
+  schedule:
+    - cron: '17 15,21 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: open-prices-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install public data reader
+        run: python -m pip install 'duckdb>=1.4,<2'
+      - name: Fetch and validate latest published OpenCesta release
+        run: |
+          python - <<'PY'
+          import datetime, hashlib, io, json, pathlib, re, tarfile, tempfile, urllib.request
+          import duckdb
+          headers={'User-Agent':'AtholomCompra open data mirror (https://github.com/Atholom/Atholom-Compra-Precios)'}
+          def get(url,limit):
+              req=urllib.request.Request(url,headers=headers)
+              with urllib.request.urlopen(req,timeout=45) as r: data=r.read(limit+1)
+              if len(data)>limit: raise ValueError('oversize source')
+              return data
+          release=json.loads(get('https://api.github.com/repos/ruvelro/opencesta/releases/latest',2_000_000))
+          asset=next(x for x in release['assets'] if x['name']=='prices.tar.gz' and x['size']<15_000_000)
+          url=asset['browser_download_url']
+          if not url.startswith('https://github.com/ruvelro/opencesta/releases/download/'): raise ValueError('unexpected source')
+          raw=get(url,15_000_000)
+          selected={'mercadona/alc1','mercadona/bcn1','mercadona/mad1','mercadona/vlc1','dia/es-default','ahorramas/madrid'}
+          with tempfile.TemporaryDirectory() as td:
+              files=[]; zones=set(); dates=set()
+              with tarfile.open(fileobj=io.BytesIO(raw),mode='r:gz') as tar:
+                  for m in tar.getmembers():
+                      match=re.fullmatch(r'data/chain=([a-z]+)/zone=([a-z0-9-]+)/date=(\d{4}-\d{2}-\d{2})/prices\.parquet',m.name)
+                      if not (match and m.isfile() and m.size<10_000_000): continue
+                      chain,zone,day=match.groups()
+                      if f'{chain}/{zone}' not in selected: continue
+                      dest=pathlib.Path(td)/f'{chain}-{zone}-{day}.parquet'
+                      dest.write_bytes(tar.extractfile(m).read());files.append(str(dest));zones.add(f'{chain}/{zone}');dates.add(day)
+              if zones!=selected or len(files)!=len(selected) or len(dates)!=1: raise ValueError('incomplete source')
+              day=dates.pop(); parsed=datetime.date.fromisoformat(day)
+              if parsed>datetime.date.today(): raise ValueError('future date')
+              old=pathlib.Path('manifest.json')
+              if old.exists() and json.loads(old.read_text())['captured_at']>day: raise ValueError('older snapshot')
+              con=duckdb.connect()
+              cur=con.execute('select chain,zone,sku,display_name,unit_price,reference_price,reference_format,unit_size,size_format,is_pack,is_discounted,url,captured_at,ean from read_parquet(?,union_by_name=true) where display_name is not null and captured_at is not null order by chain,zone,sku',[files])
+              cols=[c[0] for c in cur.description]
+              rows=[{k:v for k,v in zip(cols,row) if v is not None} for row in cur.fetchall()]
+          if len(rows)<20000 or any(r['captured_at']!=day for r in rows): raise ValueError('invalid rows')
+          out={'source':'OpenCesta','source_url':'https://github.com/ruvelro/opencesta/releases','release':release['tag_name'],'license':'ODbL 1.0','license_url':'https://opendatacommons.org/licenses/odbl/1-0/','captured_at':day,'zones':sorted(zones),'rows':rows}
+          payload=json.dumps(out,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode('utf-8')
+          if len(payload)>18_000_000: raise ValueError('unexpected output size')
+          manifest={'captured_at':day,'rows':len(rows),'sha256':hashlib.sha256(payload).hexdigest(),'bytes':len(payload),'source_url':out['source_url'],'license':out['license'],'zones':out['zones']}
+          pathlib.Path('latest.json').write_bytes(payload)
+          pathlib.Path('manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2)+'\n')
+          print(day,len(rows),len(payload))
+          PY
+      - name: Publish only validated data
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add latest.json manifest.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Actualizar snapshot de precios abiertos'
+          git push
